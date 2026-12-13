@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@theme { --font-sans: "Segoe UI", Tahoma, Arial, sans-serif; }
+html { color-scheme: dark; font-family: var(--font-sans); font-size: 16px; }
+body { margin: 0; min-width: 320px; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid #67e8f9; outline-offset: 5px; }
+.panel { border: 1px solid #334155; border-radius: 1rem; padding: clamp(1.25rem, 4vw, 2rem); background: #0f172a; }
+.field { display: flex; flex-direction: column; gap: 0.6rem; font-size: 1rem; }
+.field input, .field select, input.field, select.field { width: 100%; min-height: 3rem; border: 1px solid #475569; border-radius: 0.5rem; padding: 0.65rem 0.8rem; background: #020617; color: #f1f5f9; }
+.primary { border-radius: 0.5rem; padding: 0.75rem 1.3rem; background: #67e8f9; color: #0f172a; font-weight: 600; }
+.secondary { border: 1px solid #475569; border-radius: 0.5rem; padding: 0.65rem 1rem; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.notice { margin-block-end: 1.5rem; padding: 1rem; border: 1px solid #92400e; border-radius: 0.5rem; background: #451a03; color: #fde68a; line-height: 1.8; }
+.success { margin-block-end: 1.5rem; padding: 1rem; border: 1px solid #065f46; border-radius: 0.5rem; background: #022c22; color: #a7f3d0; }
+th, td { padding: 1rem; text-align: start; font-size: 0.9rem; }

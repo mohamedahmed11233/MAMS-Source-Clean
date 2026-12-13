@@ -1,0 +1,36 @@
+{
+	auto_https disable_redirects
+	admin off
+}
+
+https://{$MAMS_HOST} {
+	tls {$MAMS_TLS}
+
+	route {
+		@denied not remote_ip {$MAMS_LAN_CIDRS}
+		respond @denied 403
+
+		@django path /api /api/* /admin /admin/*
+		handle @django {
+			reverse_proxy backend:8000 {
+				header_up X-Forwarded-Proto https
+			}
+		}
+
+		handle_path /static/* {
+			root * /django-static
+			file_server
+		}
+
+		# Private files can only be served through the permission-checked Django endpoints.
+		@private path /media /media/*
+		respond @private 404
+
+		handle {
+			root * /srv
+			try_files {path} /index.html
+			header Cache-Control "no-cache"
+			file_server
+		}
+	}
+}

@@ -1,0 +1,91 @@
+name: mams-dev
+x-backend: &backend
+  build:
+    context: ..
+    dockerfile: infrastructure/backend.Dockerfile
+  env_file: ../.env
+  environment:
+    POSTGRES_HOST: database
+    POSTGRES_PORT: 5432
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    MEDIA_ROOT: /data/media
+    FOLDER_IMPORT_WORKSPACE: /data/folder-import
+  volumes:
+    - ../backend:/app/backend
+    - media:/data/media
+    - folder-import:/data/folder-import
+  depends_on:
+    database:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+services:
+  database:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Run setup_env.py}
+      POSTGRES_USER: ${POSTGRES_USER:?Run setup_env.py}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run setup_env.py}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7.4-bookworm
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run setup_env.py}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes']
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  backend:
+    <<: *backend
+    command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"]
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready/', timeout=8)"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "config", "worker", "--loglevel=info", "--concurrency=2"]
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "config", "beat", "--loglevel=info", "--schedule=/data/scheduler/celerybeat-schedule"]
+    volumes:
+      - ../backend:/app/backend
+      - scheduler:/data/scheduler
+  frontend:
+    build:
+      context: ..
+      dockerfile: infrastructure/frontend.Dockerfile
+    environment:
+      VITE_PROXY_TARGET: http://backend:8000
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ../frontend:/app/frontend
+      - frontend_modules:/app/frontend/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+volumes:
+  postgres_data:
+  redis_data:
+  media:
+  scheduler:
+  frontend_modules:
+  folder-import:

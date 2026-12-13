@@ -1,0 +1,25 @@
+# Optional override after a real NAS/shared folder is mounted on the Docker host.
+# Use together with compose.yaml. Mount the SAME folder for API and worker.
+services:
+  backend:
+    environment:
+      MEDIA_ROOT: /data/media
+      MEDIA_REQUIRE_EXISTING_ROOT: "true"
+      MEDIA_STORAGE_SENTINEL: .mams-storage
+    volumes:
+      - type: bind
+        source: ${MAMS_NAS_MOUNT:?Set the host-mounted NAS directory}
+        target: /data/media
+        bind:
+          create_host_path: false
+  worker:
+    environment:
+      MEDIA_ROOT: /data/media
+      MEDIA_REQUIRE_EXISTING_ROOT: "true"
+      MEDIA_STORAGE_SENTINEL: .mams-storage
+    volumes:
+      - type: bind
+        source: ${MAMS_NAS_MOUNT:?Set the host-mounted NAS directory}
+        target: /data/media
+        bind:
+          create_host_path: false

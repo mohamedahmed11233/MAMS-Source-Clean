@@ -1,0 +1,154 @@
+name: mams-lan
+
+x-app: &app
+  image: mams-lan-app:local
+  build:
+    context: ..
+    dockerfile: infrastructure/lan-backend.Dockerfile
+  restart: unless-stopped
+  environment:
+    DJANGO_SETTINGS_MODULE: config.lan_settings
+    MAMS_HOST: ${MAMS_HOST:?Set MAMS_HOST in .env.lan}
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env.lan}
+    POSTGRES_HOST: database
+    POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.lan}
+    POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env.lan}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.lan}
+    REDIS_HOST: redis
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.lan}
+    MEDIA_ROOT: /data/media
+    FOLDER_IMPORT_WORKSPACE: /data/folder-import
+    MEDIA_REQUIRE_EXISTING_ROOT: "true"
+    MEDIA_STORAGE_SENTINEL: .mams-storage
+    BACKUP_ROOT: /data/backups
+    BACKUP_STORAGE_SENTINEL: .mams-backup-root
+    BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+    TIME_ZONE: ${TIME_ZONE:-Africa/Cairo}
+  networks: [private]
+
+x-storage: &storage
+  - &media
+    type: bind
+    source: ${MAMS_MEDIA_DIR:?Set MAMS_MEDIA_DIR in .env.lan}
+    target: /data/media
+    bind:
+      create_host_path: false
+  - &backups
+    type: bind
+    source: ${MAMS_BACKUP_DIR:?Set MAMS_BACKUP_DIR in .env.lan}
+    target: /data/backups
+    bind:
+      create_host_path: false
+  - &folder-import folder-import:/data/folder-import
+
+services:
+  database:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.lan}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env.lan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.lan}
+    volumes: [database:/var/lib/postgresql/data]
+    networks: [private]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 4s
+      retries: 12
+
+  redis:
+    image: redis:7.4-bookworm
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.lan}
+    command: [sh, -ec, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes']
+    volumes: [redis:/data]
+    networks: [private]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 10s
+      timeout: 4s
+      retries: 12
+
+  backend:
+    <<: *app
+    command:
+      - sh
+      - -ec
+      - |
+        python manage.py migrate --check
+        if ! test -f /data/media/.mams-storage || ! test -w /data/media; then
+          echo 'Media mount must be writable and contain .mams-storage' >&2
+          exit 1
+        fi
+        if ! test -f /data/backups/.mams-backup-root || ! test -w /data/backups; then
+          echo 'Backup mount must be writable and contain .mams-backup-root' >&2
+          exit 1
+        fi
+        python manage.py collectstatic --noinput
+        exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --worker-class gthread --workers 2 --threads 4 --timeout 300
+    volumes: [*media, *backups, *folder-import, django-static:/app/backend/staticfiles]
+    networks: [private, gateway]
+    depends_on:
+      database: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import os, urllib.request; request = urllib.request.Request('http://127.0.0.1:8000/api/health/ready/', headers={'Host': os.environ['MAMS_HOST'], 'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(request, timeout=8).close()"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 25s
+
+  worker:
+    <<: *app
+    command: [celery, -A, config, worker, --loglevel=info, --concurrency=2]
+    volumes: *storage
+    stop_grace_period: 65m
+    depends_on:
+      backend: {condition: service_healthy}
+
+  beat:
+    <<: *app
+    command: [celery, -A, config, beat, --loglevel=info, --schedule=/data/scheduler/celerybeat-schedule]
+    volumes: [scheduler:/data/scheduler]
+    depends_on:
+      worker: {condition: service_started}
+
+  edge:
+    build:
+      context: ..
+      dockerfile: infrastructure/lan-edge.Dockerfile
+    restart: unless-stopped
+    environment:
+      MAMS_HOST: ${MAMS_HOST:?Set MAMS_HOST in .env.lan}
+      MAMS_LAN_CIDRS: ${MAMS_LAN_CIDRS:?Set MAMS_LAN_CIDRS in .env.lan}
+      MAMS_TLS: ${MAMS_TLS:-internal}
+    ports:
+      - "${MAMS_BIND_ADDRESS:-0.0.0.0}:443:443/tcp"
+    networks: [gateway]
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+      - django-static:/django-static:ro
+      - type: bind
+        source: ${MAMS_CERT_DIR:-../lan-certs}
+        target: /certs
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      backend: {condition: service_healthy}
+
+networks:
+  private: {internal: true}
+  gateway: {}
+
+volumes:
+  database: {}
+  redis: {}
+  scheduler: {}
+  caddy-data: {}
+  caddy-config: {}
+  django-static: {}
+  folder-import: {}

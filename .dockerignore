@@ -1,0 +1,12 @@
+.git
+.venv
+.env
+.env.lan
+lan-certs
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/dist
+backend/staticfiles
+.runtime
+logo

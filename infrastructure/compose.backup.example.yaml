@@ -1,0 +1,22 @@
+# Apply only after the operator mounts and verifies a separate backup destination.
+services:
+  backend:
+    environment:
+      BACKUP_ROOT: /data/backups
+      BACKUP_STORAGE_SENTINEL: .mams-backup-root
+    volumes:
+      - type: bind
+        source: ${BACKUP_HOST_PATH:?Set an existing mounted backup destination}
+        target: /data/backups
+        bind:
+          create_host_path: false
+  worker:
+    environment:
+      BACKUP_ROOT: /data/backups
+      BACKUP_STORAGE_SENTINEL: .mams-backup-root
+    volumes:
+      - type: bind
+        source: ${BACKUP_HOST_PATH:?Set an existing mounted backup destination}
+        target: /data/backups
+        bind:
+          create_host_path: false
